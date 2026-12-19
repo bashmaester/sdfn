@@ -158,20 +158,23 @@ vec3 applyTexture(vec3 base, vec4 p4, int mid) {
   }
 }
 
-// An antialiased grid projected into slice space. The field has no triangle
-// edges; this is a surface visualization, not an extracted-mesh wireframe.
-float gridLine(vec2 uv) {
+// The SDF has no triangle edges. Draw a procedural slice-space grid on each
+// encountered surface; empty cells let the ray continue to the next surface.
+float gridLine(vec2 uv, float width) {
   vec2 distanceToLine = abs(fract(uv - 0.5) - 0.5);
-  vec2 pixelWidth = max(fwidth(uv), vec2(0.0001));
-  vec2 lines = 1.0 - smoothstep(pixelWidth * 0.5, pixelWidth * 1.5, distanceToLine);
+  vec2 lines = 1.0 - smoothstep(vec2(width * 0.5), vec2(width * 1.5), distanceToLine);
   return max(lines.x, lines.y);
 }
 
-float surfaceGrid(vec3 point, vec3 normal) {
+float surfaceGrid(vec3 point, vec3 normal, float t) {
   vec3 weights = pow(abs(normal), vec3(4.0));
   weights /= max(weights.x + weights.y + weights.z, 0.0001);
+  // Estimate one pixel in slice coordinates without derivatives inside the
+  // divergent multi-hit march. Grid spacing is 0.25 slice units.
+  float distanceScale = uOrtho > 0.5 ? 1.0 : max(t, 0.01);
+  float width = clamp(8.0 * distanceScale / (uResolution.y * abs(uProjectionMatrix[1][1])), 0.001, 0.25);
   vec3 p = point * 4.0;
-  return weights.x * gridLine(p.yz) + weights.y * gridLine(p.xz) + weights.z * gridLine(p.xy);
+  return weights.x * gridLine(p.yz, width) + weights.y * gridLine(p.xz, width) + weights.z * gridLine(p.xy, width);
 }
 
 void main() {
@@ -192,6 +195,23 @@ void main() {
   vec4 rd = sliceDir(rd3);
 
   MarchResult m = march4(ro, rd, 0.01, 60.0, uMaxSteps);
+
+  float wireCoverage = 0.0;
+  if (uWireframe > 0.5) {
+    // Continue through grid openings so back-facing and overlapping surfaces
+    // remain visible. The bounded number of crossings keeps this interactive.
+    bool wireHit = false;
+    for (int layer = 0; layer < 8; layer++) {
+      if (!m.hit) break;
+      float eps = 0.002 * (1.0 + m.t * 0.1);
+      vec3 normal = calcSliceNormal(m.pos, eps);
+      wireCoverage = surfaceGrid(ro3 + rd3 * m.t, normal, m.t);
+      if (wireCoverage > 0.05) { wireHit = true; break; }
+      float nextT = m.t + max(0.01, uEpsilon * (1.0 + m.t * 0.05) * 8.0);
+      m = march4(ro, rd, nextT, 60.0, uMaxSteps);
+    }
+    m.hit = wireHit;
+  }
 
   // Ghost slices (neighboring cross-sections).
   vec3 ghostColor = vec3(0.0);
@@ -258,10 +278,8 @@ void main() {
   }
 
   if (uWireframe > 0.5) {
-    float wire = surfaceGrid(hit3, n3);
-    float rim = pow(1.0 - abs(dot(n3, -rd3)), 3.0);
     vec3 wireColor = vec3(0.72, 0.66, 1.0);
-    col = mix(col * 0.12, wireColor, clamp(wire * 0.9 + rim * 0.45, 0.0, 1.0));
+    col = mix(uBackground, wireColor, clamp(wireCoverage, 0.0, 1.0));
   }
   col = mix(col, ghostColor, ghostAlpha * 0.5);
   fragColor = vec4(col, 1.0);
