@@ -58,6 +58,7 @@ export class SDF4Renderer {
       uMaxSteps: { value: 160 }, uShadowSteps: { value: 40 }, uAoSamples: { value: 5 },
       uStepSafety: { value: 0.9 }, uEpsilon: { value: 0.001 }, uDebugMode: { value: 0 },
       uGhostEnabled: { value: 0 }, uGhostDelta: { value: 0.4 },
+      uWireframe: { value: 0 },
       uLightPos: { value: new THREE.Vector3(4, 6, 3) },
       uLightColor: { value: new THREE.Vector3(1, 1, 1) },
       uLightIntensity: { value: 1.2 },
@@ -151,6 +152,7 @@ export class SDF4Renderer {
     u['uEpsilon'].value = settings.epsilon;
     u['uDebugMode'].value = settings.debugMode;
     u['uGhostEnabled'].value = settings.ghostEnabled ? 1 : 0;
+    u['uWireframe'].value = settings.wireframe ? 1 : 0;
     u['uGhostDelta'].value = settings.ghostDelta;
     u['uLightPos'].value.copy(lightPos);
     u['uBackground'].value.set(settings.background[0], settings.background[1], settings.background[2]);

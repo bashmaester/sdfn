@@ -15,7 +15,7 @@ Run `npm test` for the unit tests and `npm run build` to type-check and build th
 
 ## Using the prototype
 
-Choose **Create** to add primitives and wrap the selection in Boolean operations or modifiers. Select nodes in the hierarchy or viewport, change primitive parameters and 4D transforms in the inspector, and navigate the slice using the purple fourth-dimension bar. Scenes can be saved as JSON and reloaded; STL export samples the current slice within a fixed region. Examples are available in the top bar.
+Choose **Create** to add primitives and wrap the selection in Boolean operations or modifiers. Select nodes in the hierarchy or viewport, change primitive parameters and 4D transforms in the inspector, and navigate the slice using the purple fourth-dimension bar. Use **Wireframe** in the viewport toolbar to show a procedural slice-space surface grid (not extracted triangle edges). Scenes can be saved as JSON and reloaded; STL export samples the current slice within a fixed region. Examples are available in the top bar.
 
 ## GitHub Pages
 

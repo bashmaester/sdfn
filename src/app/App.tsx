@@ -41,6 +41,7 @@ export default function App() {
       <section className="center"><div className="view-toolbar"><span className="dot"/> <strong>Slice viewport</strong><span className="subtle"> / {s.sceneName}</span><div className="spacer"/>
         <select aria-label="Viewport layout" value={s.renderSettings.viewMode} onChange={e => s.setRenderSettings({ viewMode: e.target.value as 'single'|'quad'|'contact' })}><option value="single">Single slice</option><option value="quad">Orthogonal slices</option><option value="contact">Contact sheet</option></select>
         <select aria-label="Debug visualization" value={s.renderSettings.debugMode} onChange={e => s.setRenderSettings({ debugMode: Number(e.target.value) })}><option value={0}>Shaded</option><option value={1}>Normals</option><option value={2}>Steps</option><option value={3}>Field</option></select>
+        <label title="Procedural slice-space surface grid; not triangle mesh edges"><input type="checkbox" checked={s.renderSettings.wireframe} onChange={e => s.setRenderSettings({ wireframe: e.target.checked })}/> Wireframe</label>
         <label><input type="checkbox" checked={s.renderSettings.ghostEnabled} onChange={e => s.setRenderSettings({ ghostEnabled: e.target.checked })}/> Ghosts</label>
       </div><div className="viewport"><Viewport /><div className="viewport-label">XYZ / W {s.slice.offset.toFixed(2)}</div></div></section>
       <aside className="right"><div className="panel-title">Inspector <span>OBJECT PROPERTIES</span></div><div className="panel-content"><Inspector /></div></aside>

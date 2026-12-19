@@ -23,6 +23,7 @@ uniform float uEpsilon;
 uniform float uDebugMode;
 uniform float uGhostEnabled;
 uniform float uGhostDelta;
+uniform float uWireframe;
 uniform vec3 uLightPos;
 uniform vec3 uLightColor;
 uniform float uLightIntensity;
@@ -157,6 +158,22 @@ vec3 applyTexture(vec3 base, vec4 p4, int mid) {
   }
 }
 
+// An antialiased grid projected into slice space. The field has no triangle
+// edges; this is a surface visualization, not an extracted-mesh wireframe.
+float gridLine(vec2 uv) {
+  vec2 distanceToLine = abs(fract(uv - 0.5) - 0.5);
+  vec2 pixelWidth = max(fwidth(uv), vec2(0.0001));
+  vec2 lines = 1.0 - smoothstep(pixelWidth * 0.5, pixelWidth * 1.5, distanceToLine);
+  return max(lines.x, lines.y);
+}
+
+float surfaceGrid(vec3 point, vec3 normal) {
+  vec3 weights = pow(abs(normal), vec3(4.0));
+  weights /= max(weights.x + weights.y + weights.z, 0.0001);
+  vec3 p = point * 4.0;
+  return weights.x * gridLine(p.yz) + weights.y * gridLine(p.xz) + weights.z * gridLine(p.xy);
+}
+
 void main() {
   vec2 ndc = ((gl_FragCoord.xy - uViewportOrigin) / uResolution) * 2.0 - 1.0;
   vec3 ro3, rd3;
@@ -240,6 +257,12 @@ void main() {
     col = vec3(clamp(p4.w * 0.25 + 0.5, 0.0, 1.0), clamp(p4.x * 0.25 + 0.5, 0.0, 1.0), clamp(p4.y * 0.25 + 0.5, 0.0, 1.0));
   }
 
+  if (uWireframe > 0.5) {
+    float wire = surfaceGrid(hit3, n3);
+    float rim = pow(1.0 - abs(dot(n3, -rd3)), 3.0);
+    vec3 wireColor = vec3(0.72, 0.66, 1.0);
+    col = mix(col * 0.12, wireColor, clamp(wire * 0.9 + rim * 0.45, 0.0, 1.0));
+  }
   col = mix(col, ghostColor, ghostAlpha * 0.5);
   fragColor = vec4(col, 1.0);
 

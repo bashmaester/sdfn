@@ -220,7 +220,7 @@ export const useEditor = create<EditorState>((set, get) => {
     loadSceneJSON: (json) => {
       try {
         const doc = deserializeScene(json);
-        set({ roots: doc.roots, materials: doc.materials, slice: Slice4.fromJSON(doc.slice), sceneName: doc.name, selectedId: doc.roots[0]?.id ?? null });
+        set({ roots: doc.roots, materials: doc.materials, slice: Slice4.fromJSON(doc.slice), sceneName: doc.name, renderSettings: doc.renderSettings, selectedId: doc.roots[0]?.id ?? null });
         get().pushHistory();
         set({ statusMessage: `Loaded scene: ${doc.name}` });
       } catch (e) { set({ statusMessage: `Load failed: ${(e as Error).message}` }); }
