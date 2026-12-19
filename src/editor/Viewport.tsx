@@ -8,6 +8,7 @@ import { compileScene, evaluateSceneCPU } from '../sdf/compiler/SceneCompiler';
 import { Slice4 } from '../math4/Slice4';
 import { Vector4 } from '../math4/Vector4';
 import { findNode } from '../scene/SceneNode';
+import { NavigationGate } from './NavigationGate';
 
 export default function Viewport() {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -85,10 +86,85 @@ export default function Viewport() {
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(mount);
 
-    // Picking on click (not drag).
+    // Decide who owns a primary-button gesture before OrbitControls sees it.
+    // TransformControls performs its own hit test on pointerdown, so explicitly
+    // refresh its hover state here (also works for a first touch without hover).
+    const navigation = new NavigationGate(controls);
     let downX = 0, downY = 0;
-    const onPointerDown = (e: PointerEvent) => { downX = e.clientX; downY = e.clientY; };
+    let downPointer: number | null = null;
+    let cancelWDrag: (() => void) | null = null;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || downPointer !== null) return;
+      downPointer = e.pointerId;
+      downX = e.clientX; downY = e.clientY;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      const st = useEditor.getState();
+      camera.updateMatrixWorld();
+      scene.updateMatrixWorld(true);
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(ndc, camera);
+
+      // W handle gets its own drag; do not start either Three.js controller.
+      if (wHandle.visible && raycaster.intersectObject(wHandle).length > 0) {
+        navigation.begin(e.pointerId, e.button, 'wHandle');
+        e.stopImmediatePropagation();
+        const startY = e.clientY, startOffset = st.slice.offset;
+        const onMove = (ev: PointerEvent) => {
+          if (ev.pointerId !== e.pointerId) return;
+          const next = st.slice.clone();
+          next.offset = startOffset + (startY - ev.clientY) * 0.01;
+          useEditor.getState().setSlice(next);
+        };
+        const finish = (ev: PointerEvent) => {
+          if (ev.pointerId !== e.pointerId) return;
+          cancelWDrag?.();
+          if (ev.type !== 'pointercancel') useEditor.getState().pushHistory();
+        };
+        cancelWDrag = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          navigation.end(e.pointerId);
+          downPointer = null;
+          cancelWDrag = null;
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+        return;
+      }
+
+      if (st.selectedId && tc.enabled) {
+        // Three's typings incorrectly require a DOM PointerEvent here; the
+        // implementation expects normalized coordinates and button.
+        tc.pointerHover({ x: ndc.x, y: ndc.y, button: e.button } as unknown as PointerEvent);
+        if (tc.axis !== null) {
+          navigation.begin(e.pointerId, e.button, 'gizmo');
+          return;
+        }
+      }
+
+      // A surface click is for selecting, not orbiting. Test in slice space.
+      const slice = st.slice;
+      const ro3 = raycaster.ray.origin, rd3 = raycaster.ray.direction;
+      const ro4 = slice.embed(ro3.x, ro3.y, ro3.z);
+      const rd4 = slice.basisX.scale(rd3.x).addScaled(slice.basisY, rd3.y).addScaled(slice.basisZ, rd3.z);
+      let t = 0.01;
+      for (let i = 0; i < 200 && t <= 60; i++) {
+        const d = evaluateSceneCPU(st.roots, ro4.addScaled(rd4, t));
+        if (Math.abs(d) < 0.005) { navigation.begin(e.pointerId, e.button, 'object'); break; }
+        t += Math.max(Math.abs(d) * 0.9, 0.005);
+      }
+    };
     const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== downPointer) return;
+      const target = navigation.target(e.pointerId);
+      navigation.end(e.pointerId);
+      downPointer = null;
+      // Releasing a gizmo must never select or deselect what is behind it.
+      if (target === 'gizmo' || target === 'wHandle') return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
       const rect = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -96,21 +172,6 @@ export default function Viewport() {
       const slice = st.slice;
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(ndc, camera);
-      // W handle pick first.
-      if (wHandleRef.current && raycaster.intersectObject(wHandleRef.current).length > 0) {
-        // Start W drag.
-        const startY = e.clientY;
-        const startW = slice.offset;
-        const onMove = (ev: PointerEvent) => {
-          const dw = (startY - ev.clientY) * 0.01;
-          const ns = slice.clone(); ns.offset = startW + dw;
-          useEditor.getState().setSlice(ns);
-        };
-        const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); useEditor.getState().pushHistory(); };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        return;
-      }
       // CPU raymarch pick.
       const ro3 = raycaster.ray.origin, rd3 = raycaster.ray.direction;
       const ro4 = slice.embed(ro3.x, ro3.y, ro3.z);
@@ -143,8 +204,27 @@ export default function Viewport() {
         useEditor.getState().select(null);
       }
     };
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown, true);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId !== downPointer) return;
+      if (navigation.target(e.pointerId) === 'gizmo') {
+        tc.pointerUp(null);
+        tc.disconnect();
+        tc.connect();
+      }
+      navigation.end(e.pointerId);
+      downPointer = null;
+    };
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
+    // A gesture may end outside the canvas when no controller captured it.
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== downPointer || navigation.target(e.pointerId) === 'wHandle') return;
+      navigation.end(e.pointerId);
+      downPointer = null;
+    };
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
 
     // TransformControls -> 4D lift.
     tc.addEventListener('objectChange', () => {
@@ -181,6 +261,8 @@ export default function Viewport() {
       const camDoc = { position: [camera.position.x, camera.position.y, camera.position.z] as [number,number,number], target: [controls.target.x, controls.target.y, controls.target.z] as [number,number,number], fov: camera.fov, orthographic: false };
       // Update dummy + handles from selection.
       const sel = st.selectedId ? findNode(st.roots, st.selectedId) : null;
+      tc.enabled = !!sel && !sel.locked;
+      tc.getHelper().visible = tc.enabled;
       if (sel) {
         const proj = st.slice.project(sel.transform.position);
         dummy.position.set(proj.x, proj.y, proj.z);
@@ -244,7 +326,12 @@ export default function Viewport() {
       cancelAnimationFrame(rafRef.current);
       window.removeEventListener('resize', onResize);
       resizeObserver.disconnect();
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown, true);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      cancelWDrag?.();
+      navigation.dispose();
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
       tc.dispose();
